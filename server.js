@@ -8,9 +8,11 @@ import path from "node:path";
 const app = express();
 
 const PORT = process.env.PORT || 3000;
-const API_KEY = process.env.OPENAI_API_KEY;
-const MODEL = process.env.OPENAI_MODEL || "gpt-6.3-astra";
+const API_KEY = process.env.OPENROUTER_API_KEY;
+const MODEL = process.env.OPENROUTER_MODEL || "openrouter/free";
 const PUBLIC_DIR = path.resolve(process.cwd(), "public");
+
+app.set("trust proxy", 1);
 
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "20kb" }));
@@ -25,7 +27,7 @@ app.use(
   })
 );
 
-// Serve the website files
+// Website files
 app.use(express.static(PUBLIC_DIR));
 
 // Homepage
@@ -37,7 +39,8 @@ app.get("/", (_req, res) => {
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
-    aiConfigured: Boolean(API_KEY)
+    aiConfigured: Boolean(API_KEY),
+    provider: "OpenRouter"
   });
 });
 
@@ -46,7 +49,7 @@ app.post("/api/chat", async (req, res) => {
   try {
     if (!API_KEY) {
       return res.status(503).json({
-        error: "AI is not configured yet."
+        error: "JARVIS AI is not configured. Check the server settings."
       });
     }
 
@@ -70,23 +73,26 @@ app.post("/api/chat", async (req, res) => {
     }
 
     const response = await fetch(
-      "https://api.openai.com/v1/responses",
+      "https://openrouter.ai/api/v1/chat/completions",
       {
         method: "POST",
         headers: {
           Authorization: `Bearer ${API_KEY}`,
-          "Content-Type": "application/json"
+          "Content-Type": "application/json",
+          "HTTP-Referer": "https://jarvis-website-wc4d.onrender.com",
+          "X-Title": "J.A.R.V.I.S"
         },
         body: JSON.stringify({
           model: MODEL,
-          instructions:
-            "You are J.A.R.V.I.S, a helpful, polite, concise personal assistant. Address the user respectfully as Sir when natural. Never claim to control devices, files, accounts, or phones unless an integration actually exists. Keep answers age-appropriate.",
-          input: safeMessages.map(m => ({
-            role: m.role,
-            content: m.content
-          })),
-          tools: [{ type: "web_search" }],
-          max_output_tokens: 500
+          messages: [
+            {
+              role: "system",
+              content:
+                "You are J.A.R.V.I.S, a helpful, polite, concise personal assistant. Address the user respectfully as Sir when natural. Never claim to control devices, files, accounts, or phones unless an integration actually exists. Keep answers age-appropriate."
+            },
+            ...safeMessages
+          ],
+          max_tokens: 500
         })
       }
     );
@@ -94,16 +100,17 @@ app.post("/api/chat", async (req, res) => {
     const data = await response.json();
 
     if (!response.ok) {
+      console.error("OpenRouter error:", data);
+
       return res.status(response.status).json({
-        error: data?.error?.message || "The AI provider returned an error."
+        error:
+          data?.error?.message ||
+          "OpenRouter returned an error. Please try again."
       });
     }
 
     const reply =
-      data.output_text ||
-      data.output
-        ?.flatMap(item => item.content || [])
-        .find(item => item.type === "output_text")?.text ||
+      data.choices?.[0]?.message?.content ||
       "I couldn't generate a response.";
 
     res.json({ reply });
